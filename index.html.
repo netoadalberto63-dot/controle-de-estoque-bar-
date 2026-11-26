@@ -1,0 +1,230 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Estoque do Bar</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151e;color:#f5f7fa;font-family:Arial,sans-serif}
+header{background:#192332;padding:20px}
+h1{font-size:21px;margin:0}
+header p{color:#9eacbd;font-size:12px}
+main{padding:18px;max-width:900px;margin:auto}
+.card{background:#1b2635;padding:17px;border-radius:14px;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.number{font-size:27px;font-weight:bold;margin-top:10px}
+small{color:#aab6c5}
+input,select,button{width:100%;padding:13px;border-radius:9px;border:1px solid #39485b;margin:7px 0;background:#111a26;color:white}
+button{background:#167bdf;border:0;font-weight:bold;cursor:pointer}
+button.secondary{background:#344459}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+.tabs button{width:auto;flex:1}
+.item{display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid #354253;gap:12px}
+.item strong{display:block}
+.hidden{display:none}
+#status{color:#79c6ff;font-size:13px;margin:8px 0}
+footer{text-align:center;color:#8c9aaa;padding:25px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>🍻 CONTROLE DE ESTOQUE DO BAR</h1>
+<p>Bebidas • Frutas • Câmara fria • Bar</p>
+</header>
+
+<main>
+<section id="login" class="card">
+<h2>Entrar no sistema</h2>
+<input id="email" type="email" placeholder="Seu e-mail">
+<input id="password" type="password" placeholder="Sua senha">
+<button onclick="login()">Entrar</button>
+<p id="status">Faça login para acessar o estoque.</p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card">
+<strong>Bem-vindo ao controle do bar</strong>
+<p id="user"></p>
+<button class="secondary" onclick="logout()">Sair</button>
+</div>
+
+<div class="stats">
+<div class="card">
+<small>❄️ Câmara fria</small>
+<div class="number" id="coldTotal">0</div>
+</div>
+<div class="card">
+<small>🍺 Estoque do bar</small>
+<div class="number" id="barTotal">0</div>
+</div>
+</div>
+
+<div class="tabs">
+<button onclick="showTab('stock')">Estoque</button>
+<button onclick="showTab('transfer')">Transferir</button>
+<button onclick="showTab('history')">Histórico</button>
+</div>
+
+<div id="stock" class="card">
+<h3>Estoque por local</h3>
+<div id="products">Carregando...</div>
+</div>
+
+<div id="transfer" class="card hidden">
+<h3>Registrar movimentação</h3>
+<label>Produto</label>
+<select id="product"></select>
+<label>Tipo</label>
+<select id="type">
+<option value="transferencia">Câmara fria → Bar</option>
+<option value="entrada">Entrada na câmara fria</option>
+<option value="venda">Venda no bar</option>
+<option value="consumo">Consumo no bar</option>
+<option value="perda">Perda no bar</option>
+</select>
+<label>Quantidade</label>
+<input id="quantity" type="number" min="1" placeholder="Quantidade">
+<label>Observação</label>
+<input id="note" placeholder="Observação (opcional)">
+<button onclick="registerMovement()">Registrar</button>
+<p id="movementStatus"></p>
+</div>
+
+<div id="history" class="card hidden">
+<h3>Últimas movimentações</h3>
+<div id="movements">Carregando...</div>
+</div>
+</section>
+</main>
+
+<footer>
+Desenvolvido por Adalberto • Controle de Estoque do Bar
+</footer>
+
+<script>
+const SUPABASE_URL = "https://ietlxlijosnqzeepmomv.supabase.co";
+const SUPABASE_KEY = "S@ldado401";
+
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+let products = [];
+
+function message(id,text){
+ document.getElementById(id).textContent=text;
+}
+
+async function login(){
+ const email=document.getElementById("email").value;
+ const password=document.getElementById("password").value;
+ message("status","Entrando...");
+ const {error}=await db.auth.signInWithPassword({email,password});
+ if(error){message("status",error.message);return;}
+ await start();
+}
+
+async function logout(){
+ await db.auth.signOut();
+ location.reload();
+}
+
+async function start(){
+ const {data:{session}}=await db.auth.getSession();
+ if(!session)return;
+ document.getElementById("login").classList.add("hidden");
+ document.getElementById("app").classList.remove("hidden");
+ document.getElementById("user").textContent=session.user.email;
+ await loadStock();
+ await loadHistory();
+}
+
+async function loadStock(){
+ const {data,error}=await db
+ .from("products").select("id,name,category,unit").eq("active",true).order("name");
+ if(error){message("products",error.message);return;}
+ products=data||[];
+
+ const {data:balances,error:balanceError}=await db
+ .from("stock_balances").select("product_id,location,quantity");
+ if(balanceError){message("products",balanceError.message);return;}
+
+ let cold=0,bar=0;
+ const html=products.map(p=>{
+  const c=balances.find(x=>x.product_id===p.id&&x.location==="camara");
+  const b=balances.find(x=>x.product_id===p.id&&x.location==="bar");
+  const cq=Number(c?.quantity||0);
+  const bq=Number(b?.quantity||0);
+  cold+=cq;bar+=bq;
+  return `<div class="item"><div><strong>${p.name}</strong><small>${p.category}</small></div><div>❄️ ${cq} &nbsp; 🍺 ${bq}</div></div>`;
+ }).join("");
+
+ document.getElementById("products").innerHTML=html||"Nenhum produto cadastrado.";
+ document.getElementById("coldTotal").textContent=cold;
+ document.getElementById("barTotal").textContent=bar;
+ document.getElementById("product").innerHTML=products.map(p=>
+  `<option value="${p.id}">${p.name}</option>`).join("");
+}
+
+async function registerMovement(){
+ const product_id=document.getElementById("product").value;
+ const type=document.getElementById("type").value;
+ const quantity=Number(document.getElementById("quantity").value);
+ const note=document.getElementById("note").value;
+
+ if(!product_id||!Number.isFinite(quantity)||quantity<=0){
+  message("movementStatus","Informe produto e quantidade válida.");
+  return;
+ }
+
+ let from=null,to=null;
+ if(type==="entrada")to="camara";
+ else if(type==="transferencia"){from="camara";to="bar";}
+ else from="bar";
+
+ message("movementStatus","Registrando...");
+ const {error}=await db.rpc("register_movement",{
+  p_product_id:product_id,
+  p_type:type,
+  p_quantity:quantity,
+  p_from_location:from,
+  p_to_location:to,
+  p_note:note
+ });
+
+ if(error){message("movementStatus","Erro: "+error.message);return;}
+
+ message("movementStatus","Movimentação registrada!");
+ document.getElementById("quantity").value="";
+ document.getElementById("note").value="";
+ await loadStock();
+ await loadHistory();
+}
+
+async function loadHistory(){
+ const {data,error}=await db.from("movements")
+ .select("movement_type,quantity,created_at,products(name)")
+ .order("created_at",{ascending:false}).limit(30);
+ if(error){document.getElementById("movements").textContent=error.message;return;}
+ document.getElementById("movements").innerHTML=(data||[]).map(m=>
+ `<div class="item"><div><strong>${m.products?.name||"Produto"}</strong><small>${m.movement_type} • ${new Date(m.created_at).toLocaleString("pt-BR")}</small></div><strong>${m.quantity}</strong></div>`
+ ).join("")||"Nenhuma movimentação.";
+}
+
+function showTab(tab){
+ ["stock","transfer","history"].forEach(id=>
+ document.getElementById(id).classList.toggle("hidden",id!==tab));
+}
+
+db.auth.onAuthStateChange((event,session)=>{
+ if(event==="SIGNED_OUT"){
+  document.getElementById("app").classList.add("hidden");
+  document.getElementById("login").classList.remove("hidden");
+ }
+});
+
+start();
+</script>
+</body>
+</html>
