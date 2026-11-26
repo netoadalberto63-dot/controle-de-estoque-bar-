@@ -1,0 +1,84 @@
+
+create or replace function public.register_movement(
+  p_product_id uuid,
+  p_type text,
+  p_quantity numeric,
+  p_from_location text default null,
+  p_to_location text default null,
+  p_note text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_stock numeric;
+begin
+  if auth.uid() is null then
+    raise exception 'Faça login primeiro.';
+  end if;
+
+  if p_quantity is null or p_quantity <= 0 then
+    raise exception 'Quantidade inválida.';
+  end if;
+
+  if p_type not in ('entrada','transferencia','venda','consumo','perda') then
+    raise exception 'Tipo inválido.';
+  end if;
+
+  if p_type = 'entrada' then
+    if p_to_location not in ('camara','bar') then
+      raise exception 'Local de entrada inválido.';
+    end if;
+  else
+    if p_from_location not in ('camara','bar') then
+      raise exception 'Local de saída inválido.';
+    end if;
+
+    select quantity into v_stock
+    from public.stock_balances
+    where product_id = p_product_id
+      and location = p_from_location
+    for update;
+
+    if not found or v_stock < p_quantity then
+      raise exception 'Estoque insuficiente.';
+    end if;
+
+    update public.stock_balances
+    set quantity = quantity - p_quantity
+    where product_id = p_product_id
+      and location = p_from_location;
+  end if;
+
+  if p_type in ('entrada','transferencia') then
+    if p_type = 'transferencia'
+       and p_to_location not in ('camara','bar') then
+      raise exception 'Destino inválido.';
+    end if;
+
+    update public.stock_balances
+    set quantity = quantity + p_quantity
+    where product_id = p_product_id
+      and location = p_to_location;
+  end if;
+
+  insert into public.movements (
+    product_id, movement_type, from_location,
+    to_location, quantity, note, created_by
+  )
+  values (
+    p_product_id, p_type, p_from_location,
+    p_to_location, p_quantity, p_note, auth.uid()
+  );
+end;
+$$;
+
+revoke all on function public.register_movement(
+  uuid, text, numeric, text, text, text
+) from public;
+
+grant execute on function public.register_movement(
+  uuid, text, numeric, text, text, text
+) to authenticated;
